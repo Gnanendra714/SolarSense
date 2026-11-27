@@ -78,21 +78,20 @@ export type DeviceSystem = {
 };
 
 export type MlHealth = {
-  ready: boolean;
-  static_anomaly_model_ready: boolean;
-  temporal_anomaly_model_ready: boolean;
-  load_errors: Record<string, string>;
-  model_type: string;
-  model_scope: string;
+  status: string;
+  service: string;
+  inference_location: string;
+  storage: string;
 };
 
 export type MlPrediction = {
+  id: number;
   device_id: string;
+  reading_id: string;
   reading_timestamp: string;
-  reading_source: string;
   prediction_timestamp: string;
-  source: string;
   model_type: string;
+  source: string;
   detections: {
     rule_based: Record<string, unknown>;
     static_isolation_forest: Record<string, unknown>;
@@ -100,7 +99,14 @@ export type MlPrediction = {
     hybrid: Record<string, unknown>;
   };
   features: Record<string, number>;
-  interpretation: string;
+  interpretation: string | Record<string, unknown>;
+};
+
+type LatestPredictionResponse = {
+  available: boolean;
+  device_id?: string;
+  prediction: MlPrediction | null;
+  message?: string;
 };
 
 export type ReadingsResponse = {
@@ -138,8 +144,12 @@ export function loadMlHealth(): Promise<MlHealth> {
   return apiRequest<MlHealth>("/ml/health");
 }
 
-export function loadLatestPrediction(): Promise<MlPrediction> {
-  return apiRequest<MlPrediction>("/ml/latest-prediction");
+export async function loadLatestPrediction(): Promise<MlPrediction | null> {
+  const response = await apiRequest<LatestPredictionResponse>(
+    "/ml/latest-prediction",
+  );
+
+  return response.available ? response.prediction : null;
 }
 
 export function loadAnalyticsSummary(

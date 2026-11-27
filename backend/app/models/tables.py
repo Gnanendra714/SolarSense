@@ -1,4 +1,4 @@
-from sqlalchemy import String, Float, Boolean, DateTime, Integer, Index, Text
+﻿from sqlalchemy import String, Float, Boolean, DateTime, Integer, Index, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from datetime import datetime, timezone
 from app.database.session import Base
@@ -54,3 +54,21 @@ class DeviceState(Base):
     sensor_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     sensor_errors: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+class MLPrediction(Base):
+    __tablename__ = "ml_predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    device_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    reading_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    reading_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    prediction_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    model_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="physical_hardware_reading")
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("device_id", "reading_id", name="uq_ml_prediction_device_reading"),
+        Index("ix_ml_predictions_device_timestamp", "device_id", "prediction_timestamp"),
+    )
+

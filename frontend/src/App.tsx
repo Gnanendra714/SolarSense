@@ -1449,78 +1449,74 @@ function MLInsights({
     hybrid: "Hybrid detection",
   };
 
+  const serviceReady = model?.status === "ok";
+
   return (
     <>
       <div className="ml-banner">
         <Lightbulb size={22} />
         <div>
           <b>
-            {model?.ready
-              ? "Anomaly detection models loaded"
-              : "ML models unavailable"}
+            {serviceReady
+              ? "ML prediction storage connected"
+              : "ML prediction storage unavailable"}
           </b>
           <span>
-            {model?.model_scope ||
-              "Statistical anomaly detection using Isolation Forest models."}
+            {model
+              ? `${model.service} · Inference: ${model.inference_location}`
+              : "Unable to connect to the prediction storage service."}
           </span>
         </div>
       </div>
 
       <div className="two-column">
-        <Panel title="Model readiness" subtitle="Backend inference service">
+        <Panel
+          title="ML service status"
+          subtitle="Prediction storage and inference architecture"
+        >
           <div className="ml-status">
             <span
-              className={`large-status ${
-                model?.ready ? "available" : "pending"
-              }`}
+              className={`large-status ${serviceReady ? "available" : "pending"}`}
             >
-              {model?.ready ? "READY" : "NOT READY"}
+              {serviceReady ? "CONNECTED" : "UNAVAILABLE"}
             </span>
 
             <div className="system-row">
-              <b>Static Isolation Forest</b>
-              <span>
-                {model?.static_anomaly_model_ready ? "Loaded" : "Unavailable"}
-              </span>
+              <b>Inference location</b>
+              <span>{model?.inference_location || "Unknown"}</span>
             </div>
 
             <div className="system-row">
-              <b>Temporal Isolation Forest</b>
-              <span>
-                {model?.temporal_anomaly_model_ready ? "Loaded" : "Unavailable"}
-              </span>
+              <b>Prediction storage</b>
+              <span>{model?.storage || "Unavailable"}</span>
             </div>
-
-            <p>{model?.model_type || "Model status unavailable"}</p>
           </div>
         </Panel>
 
         <Panel
           title="Latest anomaly analysis"
-          subtitle="Analysis of the latest stored hardware reading"
+          subtitle="Latest prediction received from Raspberry Pi"
         >
           {prediction ? (
             <div className="ml-status">
               <b>{prediction.source.replace(/_/g, " ")}</b>
-
-              <p>Reading source: {prediction.reading_source}</p>
-
+              <p>Device: {prediction.device_id}</p>
+              <p>Model: {prediction.model_type}</p>
               <small>
                 Reading:{" "}
                 {new Date(prediction.reading_timestamp).toLocaleString()}
               </small>
-
               <small>
-                Analyzed:{" "}
+                Received:{" "}
                 {new Date(prediction.prediction_timestamp).toLocaleString()}
               </small>
             </div>
           ) : (
             <div className="ml-status">
-              <span className="large-status pending">NO ANALYSIS</span>
+              <span className="large-status pending">NO PREDICTION</span>
               <p>
                 {predictionError ||
-                  "No hardware prediction has been generated yet."}
+                  "No Raspberry Pi prediction has been received yet."}
               </p>
             </div>
           )}
@@ -1528,10 +1524,10 @@ function MLInsights({
           <button
             className="outline-button"
             type="button"
-            disabled={!model?.ready || demo}
+            disabled={!serviceReady || demo}
             onClick={onRunPrediction}
           >
-            Run anomaly analysis
+            Refresh latest prediction
           </button>
         </Panel>
       </div>
@@ -1540,7 +1536,7 @@ function MLInsights({
         <>
           <Panel
             title="Detection results"
-            subtitle="Four complementary anomaly-detection methods"
+            subtitle="Four anomaly-detection methods"
           >
             {Object.entries(prediction.detections).map(([method, result]) => (
               <div className="system-row" key={method}>
@@ -1575,19 +1571,20 @@ function MLInsights({
             ))}
           </Panel>
 
-          <Panel
-            title="Interpretation"
-            subtitle="How to understand this analysis"
-          >
-            <p>{prediction.interpretation}</p>
+          <Panel title="Interpretation" subtitle="Analysis explanation">
+            <p>
+              {typeof prediction.interpretation === "string"
+                ? prediction.interpretation
+                : JSON.stringify(prediction.interpretation, null, 2)}
+            </p>
           </Panel>
         </>
       )}
 
       <EmptyNotice>
         {demo
-          ? "Demo mode is active. ML inference is disabled for demo readings."
-          : "Anomaly detection identifies unusual statistical patterns. An anomaly is not proof of a specific panel fault. Physical hardware readings and independent validation are required for reliable evaluation."}
+          ? "Demo mode is active. ML predictions are not generated for demo readings."
+          : "Anomaly detection identifies unusual statistical patterns. An anomaly is not proof of a specific panel fault. Physical hardware readings and independent validation are required."}
       </EmptyNotice>
     </>
   );
@@ -1706,16 +1703,11 @@ function SystemPage({
     ],
 
     [
-      "ML inference",
-      model?.ready
-        ? `Ready · ${model.model_type}`
-        : `Unavailable · ${
-            model
-              ? Object.keys(model.load_errors || {}).join(", ") ||
-                "Models not ready"
-              : "Backend unavailable"
-          }`,
-      !!model?.ready,
+      "ML prediction storage",
+      model?.status === "ok"
+        ? `Connected · Inference on ${model.inference_location}`
+        : "Unavailable · Prediction storage not connected",
+      model?.status === "ok",
     ],
   ];
   return (

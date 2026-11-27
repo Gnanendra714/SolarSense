@@ -79,20 +79,28 @@ export type DeviceSystem = {
 
 export type MlHealth = {
   ready: boolean;
-  model_version: string;
-  message: string;
+  static_anomaly_model_ready: boolean;
+  temporal_anomaly_model_ready: boolean;
+  load_errors: Record<string, string>;
+  model_type: string;
+  model_scope: string;
 };
+
 export type MlPrediction = {
   device_id: string;
   reading_timestamp: string;
   reading_source: string;
-  predicted_class: string;
-  confidence: number;
-  probabilities: Record<string, number>;
   prediction_timestamp: string;
-  model_version: string;
   source: string;
-  warning: string;
+  model_type: string;
+  detections: {
+    rule_based: Record<string, unknown>;
+    static_isolation_forest: Record<string, unknown>;
+    temporal_isolation_forest: Record<string, unknown>;
+    hybrid: Record<string, unknown>;
+  };
+  features: Record<string, number>;
+  interpretation: string;
 };
 
 export type ReadingsResponse = {

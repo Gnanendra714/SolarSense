@@ -1426,6 +1426,7 @@ function PanelHealth({ data }: { data: Dashboard; demo: boolean }) {
     </>
   );
 }
+
 function MLInsights({
   data,
   demo,
@@ -1441,87 +1442,157 @@ function MLInsights({
   predictionError: string;
   onRunPrediction: () => void;
 }) {
+  const detectionLabels: Record<string, string> = {
+    rule_based: "Rule-based detection",
+    static_isolation_forest: "Static anomaly detection",
+    temporal_isolation_forest: "Temporal anomaly detection",
+    hybrid: "Hybrid detection",
+  };
+
   return (
     <>
       <div className="ml-banner">
         <Lightbulb size={22} />
         <div>
-          <b>{model?.ready ? "ML model loaded" : "ML model not deployed"}</b>
-          <span>
+          <b>
             {model?.ready
-              ? `Model version ${model.model_version}. Run inference on the latest stored reading.`
-              : model?.message ||
-                "No validated model artifact is installed. Predictions remain unavailable."}
+              ? "Anomaly detection models loaded"
+              : "ML models unavailable"}
+          </b>
+          <span>
+            {model?.model_scope ||
+              "Statistical anomaly detection using Isolation Forest models."}
           </span>
         </div>
       </div>
+
       <div className="two-column">
         <Panel title="Model readiness" subtitle="Backend inference service">
           <div className="ml-status">
             <span
-              className={`large-status ${model?.ready ? "available" : "pending"}`}
+              className={`large-status ${
+                model?.ready ? "available" : "pending"
+              }`}
             >
-              {model?.ready ? "READY" : "NOT DEPLOYED"}
+              {model?.ready ? "READY" : "NOT READY"}
             </span>
-            <p>{model?.model_version || "No model version"}</p>
+
+            <div className="system-row">
+              <b>Static Isolation Forest</b>
+              <span>
+                {model?.static_anomaly_model_ready ? "Loaded" : "Unavailable"}
+              </span>
+            </div>
+
+            <div className="system-row">
+              <b>Temporal Isolation Forest</b>
+              <span>
+                {model?.temporal_anomaly_model_ready ? "Loaded" : "Unavailable"}
+              </span>
+            </div>
+
+            <p>{model?.model_type || "Model status unavailable"}</p>
           </div>
         </Panel>
+
         <Panel
-          title="Latest fault classification"
-          subtitle="Prediction from the latest stored reading"
+          title="Latest anomaly analysis"
+          subtitle="Analysis of the latest stored hardware reading"
         >
           {prediction ? (
             <div className="ml-status">
-              <b>{prediction.predicted_class.replace(/_/g, " ")}</b>
-              <p>Confidence: {fmt(prediction.confidence * 100, 1)}%</p>
+              <b>{prediction.source.replace(/_/g, " ")}</b>
+
+              <p>Reading source: {prediction.reading_source}</p>
+
               <small>
-                Model {prediction.model_version} · {prediction.reading_source}{" "}
-                data
+                Reading:{" "}
+                {new Date(prediction.reading_timestamp).toLocaleString()}
+              </small>
+
+              <small>
+                Analyzed:{" "}
+                {new Date(prediction.prediction_timestamp).toLocaleString()}
               </small>
             </div>
           ) : (
             <div className="ml-status">
-              <span className="large-status pending">NO PREDICTION</span>
+              <span className="large-status pending">NO ANALYSIS</span>
               <p>
                 {predictionError ||
-                  "No inference has been run in this session."}
+                  "No hardware prediction has been generated yet."}
               </p>
             </div>
           )}
+
           <button
             className="outline-button"
             type="button"
             disabled={!model?.ready || demo}
             onClick={onRunPrediction}
           >
-            Run latest prediction
+            Run anomaly analysis
           </button>
         </Panel>
       </div>
+
       {prediction && (
-        <Panel
-          title="Class probabilities"
-          subtitle="Model-reported probabilities; not a guarantee of fault diagnosis"
-        >
-          {Object.entries(prediction.probabilities).map(
-            ([label, probability]) => (
-              <div className="system-row" key={label}>
-                <b>{label.replace(/_/g, " ")}</b>
-                <span>{fmt(probability * 100, 1)}%</span>
+        <>
+          <Panel
+            title="Detection results"
+            subtitle="Four complementary anomaly-detection methods"
+          >
+            {Object.entries(prediction.detections).map(([method, result]) => (
+              <div className="system-row" key={method}>
+                <div>
+                  <b>{detectionLabels[method] || method}</b>
+                  <pre
+                    style={{
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontSize: "12px",
+                      marginTop: "8px",
+                    }}
+                  >
+                    {JSON.stringify(result, null, 2)}
+                  </pre>
+                </div>
               </div>
-            ),
-          )}
-          <p className="small-muted">{prediction.warning}</p>
-        </Panel>
+            ))}
+          </Panel>
+
+          <Panel
+            title="Sensor features"
+            subtitle="Values used during anomaly analysis"
+          >
+            {Object.entries(prediction.features).map(([feature, value]) => (
+              <div className="system-row" key={feature}>
+                <b>{feature.replace(/_/g, " ")}</b>
+                <span>
+                  {typeof value === "number" ? fmt(value, 3) : String(value)}
+                </span>
+              </div>
+            ))}
+          </Panel>
+
+          <Panel
+            title="Interpretation"
+            subtitle="How to understand this analysis"
+          >
+            <p>{prediction.interpretation}</p>
+          </Panel>
+        </>
       )}
+
       <EmptyNotice>
         {demo
-          ? "Latest readings are not confirmed as physical hardware data. Prediction is disabled for simulated or legacy readings."
-          : "ML predictions are advisory. Fault classification must be validated on independent, labelled physical test sessions before operational use."}
+          ? "Demo mode is active. ML inference is disabled for demo readings."
+          : "Anomaly detection identifies unusual statistical patterns. An anomaly is not proof of a specific panel fault. Physical hardware readings and independent validation are required for reliable evaluation."}
       </EmptyNotice>
     </>
   );
 }
+
 function AlertsPage({
   alerts,
   readAlertIds,
@@ -1633,11 +1704,17 @@ function SystemPage({
           "Not reporting · check I²C wiring and address 0x23",
       !!system?.sensors?.BH1750,
     ],
+
     [
       "ML inference",
       model?.ready
-        ? `Ready · ${model.model_version}`
-        : `Unavailable · ${model?.message || "No trained model artifact or inference service response"}`,
+        ? `Ready · ${model.model_type}`
+        : `Unavailable · ${
+            model
+              ? Object.keys(model.load_errors || {}).join(", ") ||
+                "Models not ready"
+              : "Backend unavailable"
+          }`,
       !!model?.ready,
     ],
   ];

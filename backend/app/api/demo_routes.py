@@ -196,6 +196,7 @@ def start_demo(db: Session = Depends(get_db)):
     )
 
     db.add(session)
+    db.flush()
     _generate_reading(db, session, now)
     db.commit()
 

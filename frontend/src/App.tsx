@@ -800,34 +800,6 @@ function LiveMonitoring({
   const values = history.map((r) => ({ ...r, label: time(r.timestamp) }));
   return (
     <>
-      <div className="demo-banner live-demo-banner">
-        <Info size={17} />
-        <span>
-          <b>
-            {demoSessionId
-              ? "CLOUD DEMO RUNNING"
-              : demo
-                ? "HARDWARE NOT CURRENTLY CONFIRMED"
-                : "HARDWARE DATA ACTIVE"}
-          </b>
-          {" — "}
-          {demoSessionId
-            ? "Simulated readings are isolated from the physical device stream."
-            : "Demo mode is available here only; it does not replace Raspberry Pi readings."}
-        </span>
-        <button
-          className="demo-control-button"
-          type="button"
-          onClick={demoSessionId ? onStopDemo : onStartDemo}
-          disabled={demoBusy}
-        >
-          {demoBusy
-            ? "PLEASE WAIT…"
-            : demoSessionId
-              ? "STOP DEMO"
-              : "START DEMO"}
-        </button>
-      </div>
       <Section
         title="Live sensor readings"
         subtitle="Values are shown only while the latest sample is fresh"

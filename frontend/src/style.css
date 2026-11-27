@@ -1107,3 +1107,83 @@ footer {
     margin-left: 29px;
   }
 }
+
+
+/* SolarSense compact, operator-friendly dashboard refresh */
+.content { padding: 22px 26px 18px; max-width: 1600px; }
+.page-heading { margin-bottom: 16px; }
+.page-heading h1 { font-size: 22px; margin: 4px 0; }
+.page-heading p, .section-head p, .panel-head p { font-size: 10px; }
+.section-head { margin: 17px 0 9px; }
+.section-head h2 { font-size: 13px; }
+.metrics-grid { gap: 9px; margin-bottom: 10px; }
+.metric { padding: 11px 13px; }
+.metric-icon { width: 27px; height: 27px; border-radius: 8px; }
+.metric-value { font-size: 21px; margin-top: 7px; }
+.metric-note { font-size: 8px; margin-top: 4px; }
+.card { border-radius: 9px; }
+.panel { padding: 13px 14px; }
+.panel-head h3 { font-size: 11px; }
+.chart { height: 190px; margin-top: 10px; }
+.chart.tall { height: 230px; }
+.two-column { gap: 10px; margin-bottom: 10px; }
+.sensor-grid { gap: 9px; margin-bottom: 10px; }
+.sensor-card { padding: 12px; gap: 6px; }
+.sensor-card > strong { font-size: 20px; }
+.sensor-card > small { font-size: 8px; }
+.alert-row { padding: 9px 11px; gap: 9px; }
+.alert-icon { width: 27px; height: 27px; }
+.alert-copy b { font-size: 9px; }
+.alert-copy small { font-size: 8px; }
+.demo-banner, .error-banner, .notice, .system-banner { padding: 9px 11px; margin-bottom: 12px; font-size: 9px; }
+.demo-control-button { padding: 7px 10px; font-size: 8px; }
+.toolbar { margin-bottom: 10px; }
+.segmented button { padding: 6px 10px; font-size: 9px; }
+.overview-facts, .health-facts { display: grid; gap: 0; }
+.overview-facts > div { display:flex; justify-content:space-between; gap:12px; padding: 9px 0; border-bottom:1px solid #eef2f4; font-size:9px; }
+.overview-facts span { color:#8796a2; }
+.overview-facts b { color:#385267; text-align:right; }
+.good-text { color:#159b83 !important; }
+.warn-text { color:#bd8733 !important; }
+.alert-day { margin-bottom: 12px; }
+.alert-day-title { color:#718595; font-size:9px; font-weight:700; letter-spacing:.5px; margin: 10px 2px 6px; }
+.alert-row-button { width:100%; border:0; background:#fff; color:inherit; text-align:left; cursor:pointer; font-family:inherit; }
+.alert-row-button:hover { background:#f8fbfc; }
+.alert-row-button.is-read { opacity:.68; }
+.alert-row-button.is-unread { background:#fffdf8; }
+.alert-row-button .alert-copy { display:block; }
+.unread-dot { width:7px; height:7px; border-radius:50%; background:#e0a13f; flex-shrink:0; }
+.live-demo-banner { display:flex; align-items:center; }
+.live-demo-banner > span { flex:1; }
+.chart-toolbar > div:first-child { display:flex; flex-direction:column; gap:3px; }
+.chart-toolbar b { font-size:11px; color:#30495d; }
+.chart-toolbar small { font-size:8px; color:#8998a4; }
+.compact-sensor-grid { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.compact-sensor-grid .sensor-card { min-width:0; }
+.compact-sensor-grid .sensor-card > strong { white-space:nowrap; }
+.compact-sensor-grid .sensor-card > strong small { font:500 9px "DM Sans"; color:#8998a4; }
+.live-chart-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.day-summary-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin: 8px 0 12px; }
+.day-summary-grid > div { background:#fff; border:1px solid #e7edf1; border-radius:8px; padding:9px; display:flex; flex-direction:column; gap:5px; }
+.day-summary-grid span { color:#8796a2; font-size:8px; }
+.day-summary-grid b { color:#30495d; font-size:11px; }
+.health-neutral { background:conic-gradient(#dbe4e9 0 100%); }
+.health-neutral > div { display:grid; }
+.system-row { padding:10px 0; }
+.system-row > b { min-width:130px; }
+.system-row > span:nth-last-child(2) { line-height:1.5; }
+footer { padding-top:15px; }
+@media (max-width:1150px) {
+  .compact-sensor-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:650px) {
+  .content { padding:17px 11px; }
+  .page-heading h1 { font-size:19px; }
+  .compact-sensor-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .live-chart-grid { grid-template-columns:1fr; }
+  .live-demo-banner { flex-wrap:wrap; }
+  .live-demo-banner .demo-control-button { margin-left:26px; }
+  .day-summary-grid { grid-template-columns:1fr 1fr; }
+  .overview-facts > div { align-items:flex-start; }
+  .system-row > b { min-width:90px; }
+}

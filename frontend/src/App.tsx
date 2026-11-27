@@ -85,6 +85,34 @@ const fmt = (n: number, d = 2) => Number(n || 0).toFixed(d);
 const time = (s: string) =>
   new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+function downsample<T>(items: T[], maxPoints: number): T[] {
+  if (items.length <= maxPoints) return items;
+  const step = (items.length - 1) / (maxPoints - 1);
+  return Array.from(
+    { length: maxPoints },
+    (_, i) => items[Math.round(i * step)],
+  );
+}
+
+function groupAlertsByDay(alerts: any[]): [string, any[]][] {
+  const groups = new Map<string, any[]>();
+  [...alerts]
+    .sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    )
+    .forEach((alert) => {
+      const day = new Date(alert.timestamp).toLocaleDateString([], {
+        weekday: "long",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+      groups.set(day, [...(groups.get(day) || []), alert]);
+    });
+  return [...groups.entries()];
+}
+
 function Metric({
   label,
   value,
@@ -145,6 +173,25 @@ export default function App() {
     window.localStorage.getItem("solarsense_demo_session"),
   );
   const [demoBusy, setDemoBusy] = useState(false);
+  const [readAlertIds, setReadAlertIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(
+        window.localStorage.getItem("solarsense_read_alerts") || "[]",
+      );
+    } catch {
+      return [];
+    }
+  });
+  function markAlertRead(id: string) {
+    setReadAlertIds((previous) => {
+      const next = previous.includes(id) ? previous : [...previous, id];
+      window.localStorage.setItem(
+        "solarsense_read_alerts",
+        JSON.stringify(next),
+      );
+      return next;
+    });
+  }
   async function refresh() {
     try {
       let d: Dashboard;
@@ -371,9 +418,9 @@ export default function App() {
               <Icon size={18} />
               <span>{name}</span>
               {name === "Alerts" &&
-                activeAlerts.some((a) => !a.acknowledged) && (
-                  <i className="nav-dot" />
-                )}
+                activeAlerts.some(
+                  (a) => !a.acknowledged && !readAlertIds.includes(a.id),
+                ) && <i className="nav-dot" />}
             </button>
           ))}
         </nav>
@@ -433,18 +480,6 @@ export default function App() {
                             : "Check backend, storage and sensor integration status."}
               </p>
             </div>
-            <div className="heading-actions">
-              <button
-                className="outline-button"
-                onClick={downloadCsv}
-                disabled={!data}
-              >
-                <Download size={15} /> Export CSV
-              </button>
-              <span className="today-pill">
-                <CalendarDays size={14} /> Today
-              </span>
-            </div>
           </div>
           {error && (
             <div className="error-banner">
@@ -455,7 +490,7 @@ export default function App() {
               </span>
             </div>
           )}
-          {data && (
+          {data && page === "Live Monitoring" && (
             <div className="demo-banner">
               <Info size={17} />
               <span>
@@ -504,10 +539,19 @@ export default function App() {
                   chartData={chartData}
                   demo={!!demo}
                   onNavigate={changePage}
+                  readAlertIds={readAlertIds}
+                  onReadAlert={markAlertRead}
                 />
               )}
               {page === "Live Monitoring" && (
-                <LiveMonitoring data={data} demo={!!demo} />
+                <LiveMonitoring
+                  data={data}
+                  demo={!!demo}
+                  demoSessionId={demoSessionId}
+                  demoBusy={demoBusy}
+                  onStartDemo={handleStartDemo}
+                  onStopDemo={handleStopDemo}
+                />
               )}
               {page === "Performance" && (
                 <Performance
@@ -548,12 +592,17 @@ export default function App() {
                   }}
                 />
               )}
-              {page === "Alerts" && <AlertsPage alerts={activeAlerts} />}
+              {page === "Alerts" && (
+                <AlertsPage
+                  alerts={activeAlerts}
+                  readAlertIds={readAlertIds}
+                  onRead={markAlertRead}
+                />
+              )}
               {page === "System" && (
                 <SystemPage
                   data={data}
                   error={error}
-                  demo={!!demo}
                   system={deviceSystem}
                   model={mlHealth}
                 />
@@ -574,192 +623,322 @@ function Overview({
   chartData,
   demo,
   onNavigate,
+  readAlertIds,
+  onReadAlert,
 }: {
   data: Dashboard;
   chartData: any[];
   demo: boolean;
   onNavigate: (p: Page) => void;
+  readAlertIds: string[];
+  onReadAlert: (id: string) => void;
 }) {
-  const s = data.summary,
-    r = s.latest;
+  const s = data.summary;
+  const totalToday = Number(s.daily_energy_wh || 0);
+  const unread = data.alerts.filter(
+    (a) => !a.acknowledged && !readAlertIds.includes(a.id),
+  ).length;
+  const grouped = groupAlertsByDay(data.alerts).slice(0, 3);
+  const todayChartData = chartData.filter(
+    (r) => new Date(r.timestamp).toDateString() === new Date().toDateString(),
+  );
   return (
     <>
-      <div className={`system-banner ${demo ? "banner-demo" : ""}`}>
-        <div className="banner-icon">
-          {demo ? <Info size={20} /> : <CheckCircle2 size={20} />}
-        </div>
-        <div>
-          <b>
-            {demo ? "Demo data is being displayed" : "Backend data received"}
-          </b>
-          <span>
-            {demo
-              ? "Hardware readings and ML predictions are not connected yet."
-              : "The API returned stored sensor readings. Confirm sensor freshness before relying on them."}
-          </span>
-        </div>
-        <span className="status-tag">{demo ? "DEMO MODE" : "API DATA"}</span>
-      </div>
-      <Section
-        title="Live performance"
-        subtitle="Latest electrical and environmental readings"
-        meta="AUTO-REFRESH · 10 SEC"
-      />
-      <div className="metrics-grid">
+      <div className="metrics-grid compact-metrics">
         <Metric
-          label="Panel voltage"
-          value={fmt(r.voltage_v)}
-          unit="V"
-          icon={Zap}
-          note="INA219 bus voltage"
-        />
-        <Metric
-          label="Current"
-          value={fmt(r.current_a, 3)}
-          unit="A"
-          icon={Activity}
-          note="Measured current"
-        />
-        <Metric
-          label="Output power"
-          value={fmt(r.power_w)}
-          unit="W"
+          label="Energy generated today"
+          value={fmt(totalToday, 2)}
+          unit="Wh"
           icon={BatteryCharging}
-          note="Voltage × current"
+          note="Integrated backend energy"
         />
         <Metric
-          label="Panel temperature"
-          value={fmt(r.panel_temp_c, 1)}
-          unit="°C"
-          icon={Thermometer}
-          note="DS18B20 surface probe"
+          label="Peak power today"
+          value={fmt(s.peak_power_w)}
+          unit="W"
+          icon={Zap}
+          note="Highest recorded output"
+        />
+        <Metric
+          label="System uptime"
+          value={s.uptime_pct ? fmt(s.uptime_pct, 1) : "—"}
+          unit={s.uptime_pct ? "%" : ""}
+          icon={Activity}
+          note="Backend-reported uptime"
+        />
+        <Metric
+          label="Alerts to review"
+          value={String(unread)}
+          unit="unread"
+          icon={AlertTriangle}
+          note="Requires your attention"
         />
       </div>
-      <div className="two-column overview-charts">
+      <div className="two-column">
         <Panel
-          title="Power generation"
-          subtitle="Recorded power output over the returned history"
-          meta="WATTS"
+          title="Energy production today"
+          subtitle="Power output trend from recorded readings"
+          meta="W"
         >
-          <PowerChart data={chartData} />
+          {todayChartData.length ? (
+            <PowerChart data={downsample(todayChartData, 90)} />
+          ) : (
+            <EmptyNotice>No recorded readings are available yet.</EmptyNotice>
+          )}
         </Panel>
         <Panel
-          title="Energy summary"
-          subtitle="Energy represented by returned records"
+          title="System at a glance"
+          subtitle="Latest known operating conditions"
         >
-          <div className="energy-total">
-            {fmt(s.daily_energy_wh, 2)} <small>Wh</small>
+          <div className="overview-facts">
+            <div>
+              <span>Device</span>
+              <b className={s.device_online ? "good-text" : "warn-text"}>
+                {s.device_online ? "Online" : "Offline"}
+              </b>
+            </div>
+            <div>
+              <span>Data source</span>
+              <b>
+                {s.data_source === "hardware"
+                  ? "Raspberry Pi sensors"
+                  : s.data_source === "simulated"
+                    ? "Simulated"
+                    : "Not confirmed"}
+              </b>
+            </div>
+            <div>
+              <span>Last sensor update</span>
+              <b>
+                {s.latest?.timestamp
+                  ? new Date(s.latest.timestamp).toLocaleString()
+                  : "Not available"}
+              </b>
+            </div>
+            <div>
+              <span>Light intensity</span>
+              <b>{fmt(s.latest?.light_lux, 0)} lux</b>
+            </div>
           </div>
-          <div className="energy-track">
-            <i
-              style={{
-                width: `${Math.min(100, (s.daily_energy_wh / 35) * 100)}%`,
-              }}
-            />
-          </div>
-          <div className="data-pair">
-            <span>Peak recorded power</span>
-            <b>{fmt(s.peak_power_w)} W</b>
-          </div>
-          <div className="data-pair">
-            <span>Uptime</span>
-            <b>{s.uptime_pct ? fmt(s.uptime_pct, 1) + "%" : "Not measured"}</b>
-          </div>
-          <p className="small-muted">
-            Energy calculation depends on the backend's sampling and integration
-            logic.
-          </p>
-        </Panel>
-      </div>
-      <div className="two-column lower-grid">
-        <Panel
-          title="Environmental conditions"
-          subtitle="Ambient conditions affecting panel output"
-        >
-          <div className="environment-grid">
-            <Env
-              icon={Sun}
-              label="Light intensity"
-              value={`${r.light_lux.toLocaleString()} lux`}
-            />
-            <Env
-              icon={Thermometer}
-              label="Panel temperature"
-              value={`${fmt(r.panel_temp_c, 1)} °C`}
-            />
-            <Env icon={Zap} label="Panel rated peak" value="7 W" />
-          </div>
-        </Panel>
-        <Panel
-          title="Sensor availability"
-          subtitle="Configured sensor channels"
-        >
-          <SensorList sensors={s.sensor_status} />
+          <button
+            className="text-action"
+            onClick={() => onNavigate("Live Monitoring")}
+          >
+            Open live monitoring →
+          </button>
         </Panel>
       </div>
       <Section
         title="Recent alerts"
-        subtitle="Latest events reported by the backend"
+        subtitle="Grouped by day · newest first"
         action="View all"
         onAction={() => onNavigate("Alerts")}
+        meta={`${unread} unread`}
       />
-      <AlertList alerts={data.alerts.slice(0, 4)} />
+      {grouped.length ? (
+        grouped.map(([day, alerts]) => (
+          <div className="alert-day" key={day}>
+            <div className="alert-day-title">{day}</div>
+            <AlertList
+              alerts={alerts.slice(0, 3)}
+              onRead={onReadAlert}
+              readAlertIds={readAlertIds}
+            />
+          </div>
+        ))
+      ) : (
+        <div className="empty-state card">
+          <CheckCircle2 size={24} />
+          <b>All clear</b>
+          <span>No alerts have been reported.</span>
+        </div>
+      )}
     </>
   );
 }
-function LiveMonitoring({ data, demo }: { data: Dashboard; demo: boolean }) {
-  const r = data.summary.latest,
-    sensors = [
-      ["INA219 · Voltage", `${fmt(r.voltage_v)} V`, "Electrical measurement"],
-      [
-        "INA219 · Current",
-        `${fmt(r.current_a, 3)} A`,
-        "Electrical measurement",
-      ],
-      ["Calculated power", `${fmt(r.power_w)} W`, "Voltage × current"],
-      [
-        "DS18B20 · Panel temperature",
-        `${fmt(r.panel_temp_c, 1)} °C`,
-        "Panel surface temperature",
-      ],
-      [
-        "BH1750 · Light intensity",
-        `${r.light_lux.toLocaleString()} lux`,
-        "Illuminance, not calibrated irradiance",
-      ],
-    ];
+
+function LiveMonitoring({
+  data,
+  demo,
+  demoSessionId,
+  demoBusy,
+  onStartDemo,
+  onStopDemo,
+}: {
+  data: Dashboard;
+  demo: boolean;
+  demoSessionId: string | null;
+  demoBusy: boolean;
+  onStartDemo: () => void;
+  onStopDemo: () => void;
+}) {
+  const [range, setRange] = useState("24h");
+  const history = useMemo(() => {
+    const cutoff =
+      Date.now() -
+      ({ "1h": 3600000, "6h": 21600000, "24h": 86400000, "7d": 604800000 }[
+        range
+      ] || 86400000);
+    return downsample(
+      data.history
+        .filter((r) => new Date(r.timestamp).getTime() >= cutoff)
+        .map((r) => ({ ...r, label: time(r.timestamp) })),
+      120,
+    );
+  }, [data.history, range]);
+  const latest = data.summary.latest;
+  const isFresh =
+    !!latest?.timestamp &&
+    Date.now() - new Date(latest.timestamp).getTime() <= 60000;
+  const sensors = [
+    ["Voltage", "voltage_v", "V", Zap, 2],
+    ["Current", "current_a", "A", Activity, 3],
+    ["Power", "power_w", "W", BatteryCharging, 2],
+    ["Panel temperature", "panel_temp_c", "°C", Thermometer, 1],
+    ["Light intensity", "light_lux", "lux", Sun, 0],
+  ] as const;
+  const values = history.map((r) => ({ ...r, label: time(r.timestamp) }));
   return (
     <>
+      <div className="demo-banner live-demo-banner">
+        <Info size={17} />
+        <span>
+          <b>
+            {demoSessionId
+              ? "CLOUD DEMO RUNNING"
+              : demo
+                ? "HARDWARE NOT CURRENTLY CONFIRMED"
+                : "HARDWARE DATA ACTIVE"}
+          </b>
+          {" — "}
+          {demoSessionId
+            ? "Simulated readings are isolated from the physical device stream."
+            : "Demo mode is available here only; it does not replace Raspberry Pi readings."}
+        </span>
+        <button
+          className="demo-control-button"
+          type="button"
+          onClick={demoSessionId ? onStopDemo : onStartDemo}
+          disabled={demoBusy}
+        >
+          {demoBusy
+            ? "PLEASE WAIT…"
+            : demoSessionId
+              ? "STOP DEMO"
+              : "START DEMO"}
+        </button>
+      </div>
       <Section
-        title="Current sensor readings"
-        subtitle="Latest values returned by the API"
+        title="Live sensor readings"
+        subtitle="Values are shown only while the latest sample is fresh"
+        meta="REFRESH · 10 SEC"
       />
-      <div className="sensor-grid">
-        {sensors.map(([name, value, desc], i) => (
-          <article className="card sensor-card" key={name}>
+      <div className="sensor-grid compact-sensor-grid">
+        {sensors.map(([label, field, unit, Icon, decimals]) => (
+          <article className="card sensor-card" key={field}>
             <div className="sensor-card-top">
-              <span className="sensor-number">0{i + 1}</span>
-              <span className="reading-state">
-                {demo ? "SAMPLE" : "API VALUE"}
+              <span className="metric-icon">
+                <Icon size={16} />
+              </span>
+              <span
+                className={`reading-state ${isFresh ? "good-text" : "warn-text"}`}
+              >
+                {isFresh ? "LIVE" : "NO LIVE DATA"}
               </span>
             </div>
-            <b>{name}</b>
-            <strong>{value}</strong>
-            <small>{desc}</small>
+            <b>{label}</b>
+            <strong>
+              {isFresh ? fmt(Number(latest[field]), decimals) : "—"}{" "}
+              <small>{unit}</small>
+            </strong>
+            <small>
+              {isFresh
+                ? "Latest physical/API sample"
+                : "Waiting for a fresh sensor sample"}
+            </small>
           </article>
         ))}
       </div>
-      <Panel
-        title="Recent sensor trends"
-        subtitle="Voltage, current and panel temperature across available history"
-      >
-        <MultiChart data={data.history} />
-      </Panel>
-      <EmptyNotice>
-        {demo
-          ? "No physical sensor is connected to the backend yet. These are generated sample readings."
-          : "The backend currently provides stored records. Continuous live streaming and per-sensor freshness timestamps can be added behind this API."}
-      </EmptyNotice>
+      <div className="toolbar chart-toolbar">
+        <div>
+          <b>Sensor trends</b>
+          <small>Historical samples · not a live value</small>
+        </div>
+        <div className="segmented">
+          {["1h", "6h", "24h", "7d"].map((v) => (
+            <button
+              key={v}
+              className={range === v ? "selected" : ""}
+              onClick={() => setRange(v)}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+      </div>
+      {history.length ? (
+        <>
+          <Panel
+            title="Combined sensor trends"
+            subtitle="Multiple measurement scales · use the legend to isolate a reading"
+          >
+            <CombinedReadingsChart data={values} />
+          </Panel>
+          <div className="two-column live-chart-grid">
+            <Panel title="Voltage" subtitle="INA219 · volts">
+              <SingleLine
+                data={values}
+                field="voltage_v"
+                color="#3986c8"
+                unit="V"
+              />
+            </Panel>
+            <Panel title="Current" subtitle="INA219 · amps">
+              <SingleLine
+                data={values}
+                field="current_a"
+                color="#d99a42"
+                unit="A"
+              />
+            </Panel>
+            <Panel title="Power" subtitle="Calculated · watts">
+              <SingleLine
+                data={values}
+                field="power_w"
+                color="#16a58e"
+                unit="W"
+              />
+            </Panel>
+            <Panel title="Panel temperature" subtitle="DS18B20 · °C">
+              <SingleLine
+                data={values}
+                field="panel_temp_c"
+                color="#bd7955"
+                unit="°C"
+              />
+            </Panel>
+            <Panel title="Light intensity" subtitle="BH1750 · lux">
+              <SingleLine
+                data={values}
+                field="light_lux"
+                color="#9a82cc"
+                unit="lux"
+              />
+            </Panel>
+          </div>
+        </>
+      ) : (
+        <div className="empty-state card">
+          <Activity size={24} />
+          <b>No historical samples in this period</b>
+          <span>Try a wider time filter or check the device connection.</span>
+        </div>
+      )}
+      <p className="small-muted">
+        Live values are freshness-checked. Trend charts intentionally show
+        stored historical samples. Older readings are never presented as
+        current.
+      </p>
     </>
   );
 }
@@ -791,10 +970,13 @@ function Performance({
   const [dayLoading, setDayLoading] = useState(false);
   const [dayError, setDayError] = useState("");
 
-  const filtered = historicalReadings.map((r) => ({
-    ...r,
-    label: time(r.timestamp),
-  }));
+  const filtered = downsample(
+    historicalReadings.map((r) => ({
+      ...r,
+      label: time(r.timestamp),
+    })),
+    120,
+  );
 
   const total = analytics?.energy_wh ?? 0;
   const peak = analytics?.peak_power_w ?? 0;
@@ -1060,74 +1242,58 @@ function Performance({
                           Readings for {item.date}
                         </h3>
 
-                        <div
-                          style={{
-                            overflowX: "auto",
-                            width: "100%",
-                          }}
-                        >
-                          <table
-                            style={{
-                              width: "100%",
-                              borderCollapse: "collapse",
-                              fontSize: 13,
-                              textAlign: "left",
-                            }}
-                          >
-                            <thead>
-                              <tr>
-                                {[
-                                  "Time",
-                                  "Voltage",
-                                  "Current",
-                                  "Power",
-                                  "Temperature",
-                                  "Light",
-                                  "Energy",
-                                ].map((label) => (
-                                  <th
-                                    key={label}
-                                    style={{
-                                      padding: "10px 8px",
-                                      borderBottom: "1px solid #dce4ed",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    {label}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-
-                            <tbody>
-                              {dayReadings.map((r, index) => (
-                                <tr key={`${r.timestamp}-${index}`}>
-                                  <td style={{ padding: 8 }}>
-                                    {time(r.timestamp)}
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.voltage_v)} V
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.current_a, 3)} A
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.power_w)} W
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.panel_temp_c, 1)} °C
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.light_lux, 0)} lux
-                                  </td>
-                                  <td style={{ padding: 8 }}>
-                                    {fmt(r.energy_wh, 4)} Wh
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <div className="day-summary-grid">
+                          <div>
+                            <span>Peak power</span>
+                            <b>
+                              {fmt(
+                                Math.max(...dayReadings.map((x) => x.power_w)),
+                                2,
+                              )}{" "}
+                              W
+                            </b>
+                          </div>
+                          <div>
+                            <span>Average voltage</span>
+                            <b>
+                              {fmt(
+                                dayReadings.reduce(
+                                  (n, x) => n + x.voltage_v,
+                                  0,
+                                ) / dayReadings.length,
+                                2,
+                              )}{" "}
+                              V
+                            </b>
+                          </div>
+                          <div>
+                            <span>Average temperature</span>
+                            <b>
+                              {fmt(
+                                dayReadings.reduce(
+                                  (n, x) => n + x.panel_temp_c,
+                                  0,
+                                ) / dayReadings.length,
+                                1,
+                              )}{" "}
+                              °C
+                            </b>
+                          </div>
                         </div>
+                        <Panel
+                          title="Selected day trend"
+                          subtitle="Aggregated visual trend · chart points reduced for readability"
+                        >
+                          <CombinedReadingsChart
+                            data={downsample(
+                              dayReadings.map((x) => ({
+                                ...x,
+                                label: time(x.timestamp),
+                              })),
+                              90,
+                            )}
+                          />
+                        </Panel>
                       </>
                     )}
                   </div>
@@ -1149,44 +1315,69 @@ function Performance({
   );
 }
 
-function PanelHealth({ data, demo }: { data: Dashboard; demo: boolean }) {
-  const r = data.summary.latest,
-    s = data.summary;
+function PanelHealth({ data }: { data: Dashboard; demo: boolean }) {
+  const r = data.summary.latest;
+  const s = data.summary;
+  const temp = Number(r.panel_temp_c);
+  const status =
+    s.device_online &&
+    s.sensor_status &&
+    Object.values(s.sensor_status).every(Boolean)
+      ? "Measurements available"
+      : "Incomplete measurements";
   return (
     <>
       <div className="health-hero card">
-        <div className="health-score">
+        <div className="health-score health-neutral">
           <div>
-            <b>{demo ? "—" : s.health_score}</b>
-            <small>{demo ? "NOT VALIDATED" : "/ 100"}</small>
+            <b>—</b>
+            <small>NO SCORE</small>
           </div>
         </div>
         <div>
-          <span className="eyebrow">PANEL CONDITION</span>
-          <h2>{demo ? "Health score not validated" : s.health_label}</h2>
+          <span className="eyebrow">MEASURED PANEL CONDITION</span>
+          <h2>{status}</h2>
           <p>
-            {demo
-              ? "A trustworthy health score requires measured baseline data, irradiance-aware normalization and validated thresholds."
-              : "This score is supplied by the backend. Review the supporting measurements before interpreting it as a diagnosis."}
+            Panel health is based on real sensor measurements. A degradation
+            score is not displayed until a calibrated baseline and validated
+            diagnostic model are available.
           </p>
         </div>
       </div>
+      <div className="metrics-grid">
+        <Metric
+          label="Panel temperature"
+          value={fmt(temp, 1)}
+          unit="°C"
+          icon={Thermometer}
+          note="Latest DS18B20 measurement"
+        />
+        <Metric
+          label="Output power"
+          value={fmt(r.power_w)}
+          unit="W"
+          icon={Zap}
+          note="Measured voltage × current"
+        />
+        <Metric
+          label="Light intensity"
+          value={fmt(r.light_lux, 0)}
+          unit="lux"
+          icon={Sun}
+          note="BH1750 illuminance"
+        />
+        <Metric
+          label="Peak output"
+          value={fmt(s.peak_power_w)}
+          unit="W"
+          icon={Gauge}
+          note="Backend recorded peak"
+        />
+      </div>
       <div className="two-column">
         <Panel
-          title="Temperature observation"
-          subtitle="Latest panel surface temperature"
-        >
-          <div className="big-reading">
-            {fmt(r.panel_temp_c, 1)} <small>°C</small>
-          </div>
-          <p className="small-muted">
-            Temperature alone cannot determine panel health. Compare output at
-            similar light levels and ambient conditions.
-          </p>
-        </Panel>
-        <Panel
-          title="Electrical observation"
-          subtitle="Latest measured electrical values"
+          title="Electrical measurements"
+          subtitle="Actual readings supplied by the device"
         >
           <div className="health-facts">
             <div>
@@ -1203,11 +1394,34 @@ function PanelHealth({ data, demo }: { data: Dashboard; demo: boolean }) {
             </div>
           </div>
         </Panel>
+        <Panel
+          title="Condition checks"
+          subtitle="Availability checks, not a degradation diagnosis"
+        >
+          <div className="health-facts">
+            <div>
+              <span>Device connection</span>
+              <b>{s.device_online ? "Online" : "Offline"}</b>
+            </div>
+            <div>
+              <span>Sensor reporting</span>
+              <b>
+                {Object.values(s.sensor_status || {}).filter(Boolean).length}/
+                {Object.keys(s.sensor_status || {}).length || 0} available
+              </b>
+            </div>
+            <div>
+              <span>Temperature reading</span>
+              <b>{Number.isFinite(temp) ? "Received" : "Unavailable"}</b>
+            </div>
+          </div>
+        </Panel>
       </div>
       <EmptyNotice>
-        Panel degradation detection is not implemented yet. We need calibrated
-        irradiance data, repeatable reference conditions and a validated model
-        before assigning a real health grade.
+        To calculate actual panel health or detect degradation, the backend
+        needs a clean-panel reference curve, calibrated irradiance (W/m²),
+        repeatable operating conditions and a validated model. Lux alone is not
+        irradiance.
       </EmptyNotice>
     </>
   );
@@ -1308,71 +1522,122 @@ function MLInsights({
     </>
   );
 }
-function AlertsPage({ alerts }: { alerts: any[] }) {
+function AlertsPage({
+  alerts,
+  readAlertIds,
+  onRead,
+}: {
+  alerts: any[];
+  readAlertIds: string[];
+  onRead: (id: string) => void;
+}) {
+  const unread = alerts.filter(
+    (a) => !a.acknowledged && !readAlertIds.includes(a.id),
+  );
+  const grouped = groupAlertsByDay(
+    alerts.filter((a) => a.acknowledged || readAlertIds.includes(a.id)),
+  );
   return (
     <>
       <Section
-        title="Alert history"
-        subtitle="Events received from the backend"
-        meta={`${alerts.length} EVENTS`}
+        title="Alerts"
+        subtitle="New alerts stay highlighted until opened"
+        meta={`${unread.length} UNREAD`}
       />
-      {alerts.length ? (
-        <AlertList alerts={alerts} />
-      ) : (
-        <div className="empty-state card">
-          <CheckCircle2 size={28} />
-          <b>No alerts returned</b>
-          <span>The API has not supplied any alert records.</span>
-        </div>
+      {unread.length > 0 && (
+        <Panel
+          title="Needs your attention"
+          subtitle="Open an alert to mark it as read"
+        >
+          <AlertList
+            alerts={unread}
+            onRead={onRead}
+            readAlertIds={readAlertIds}
+          />
+        </Panel>
       )}
-      <EmptyNotice>
-        Alert generation rules, severity thresholds and acknowledgement
-        persistence must be completed in the backend. The current interface
-        displays backend-provided alerts.
-      </EmptyNotice>
+      {grouped.length ? (
+        grouped.map(([day, items]) => (
+          <div className="alert-day" key={day}>
+            <div className="alert-day-title">{day}</div>
+            <AlertList
+              alerts={items}
+              onRead={onRead}
+              readAlertIds={readAlertIds}
+            />
+          </div>
+        ))
+      ) : unread.length === 0 ? (
+        <div className="empty-state card">
+          <CheckCircle2 size={26} />
+          <b>No alerts to review</b>
+          <span>New device or system alerts will appear here.</span>
+        </div>
+      ) : null}
     </>
   );
 }
 function SystemPage({
   data,
   error,
-  demo,
   system,
   model,
 }: {
   data: Dashboard;
   error: string;
-  demo: boolean;
   system: DeviceSystem | null;
   model: MlHealth | null;
 }) {
   const rows = [
-    ["FastAPI backend", error ? "Disconnected" : "Responding", !error],
-    ["Dashboard API", "Data received", true],
-    ["Database", error ? "Unavailable" : "API database check passed", !error],
+    [
+      "FastAPI backend",
+      error ? `Disconnected · ${error}` : "Responding to dashboard requests",
+      !error,
+    ],
+    ["Dashboard API", "Dashboard endpoint returned data", true],
+    [
+      "Database",
+      error
+        ? "Unavailable · API request failed"
+        : "API database query succeeded",
+      !error,
+    ],
     [
       "Device agent",
-      system?.online ? `Online · ${system.status}` : "Offline / no heartbeat",
+      system?.online
+        ? `Online · ${system.status}`
+        : `Offline · ${system?.last_seen ? "last heartbeat " + new Date(system.last_seen).toLocaleString() : "no heartbeat received"}`,
       !!system?.online,
     ],
     [
       "INA219",
-      system?.sensors?.INA219 ? "Healthy" : "Unhealthy / unknown",
+      system?.sensors?.INA219
+        ? "Healthy · readings received"
+        : system?.sensor_errors?.INA219 ||
+          "Not reporting · check I²C wiring, address 0x40 and permissions",
       !!system?.sensors?.INA219,
     ],
     [
       "DS18B20",
-      system?.sensors?.DS18B20 ? "Healthy" : "Unhealthy / unknown",
+      system?.sensors?.DS18B20
+        ? "Healthy · readings received"
+        : system?.sensor_errors?.DS18B20 ||
+          "Not reporting · check 1-Wire overlay, probe and GPIO wiring",
       !!system?.sensors?.DS18B20,
     ],
     [
       "BH1750",
-      system?.sensors?.BH1750 ? "Healthy" : "Unhealthy / unknown",
+      system?.sensors?.BH1750
+        ? "Healthy · readings received"
+        : system?.sensor_errors?.BH1750 ||
+          "Not reporting · check I²C wiring and address 0x23",
       !!system?.sensors?.BH1750,
     ],
     [
       "ML inference",
-      model?.ready ? `Ready · ${model.model_version}` : "Model unavailable",
+      model?.ready
+        ? `Ready · ${model.model_version}`
+        : `Unavailable · ${model?.message || "No trained model artifact or inference service response"}`,
       !!model?.ready,
     ],
   ];
@@ -1390,7 +1655,7 @@ function SystemPage({
             </span>
             <b>{name}</b>
             <span>{status}</span>
-            <i className={ok ? "ok" : "pending"}>{ok ? "READY" : "PENDING"}</i>
+            <i className={ok ? "ok" : "pending"}>{ok ? "READY" : "CHECK"}</i>
           </div>
         ))}
       </div>
@@ -1555,6 +1820,86 @@ function PowerChart({ data }: { data: any[] }) {
     </div>
   );
 }
+function CombinedReadingsChart({ data }: { data: any[] }) {
+  return (
+    <div className="chart tall">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data}>
+          <CartesianGrid
+            strokeDasharray="3 5"
+            vertical={false}
+            stroke="#e9eef2"
+          />
+          <XAxis
+            dataKey="label"
+            tick={{ fontSize: 9, fill: "#8998a5" }}
+            axisLine={false}
+            tickLine={false}
+            minTickGap={28}
+          />
+          <YAxis
+            yAxisId="electrical"
+            tick={{ fontSize: 9 }}
+            axisLine={false}
+            tickLine={false}
+            width={34}
+          />
+          <YAxis
+            yAxisId="environment"
+            orientation="right"
+            tick={{ fontSize: 9 }}
+            axisLine={false}
+            tickLine={false}
+            width={42}
+          />
+          <Tooltip />
+          <Legend />
+          <Line
+            yAxisId="electrical"
+            dataKey="voltage_v"
+            name="Voltage (V)"
+            stroke="#3986c8"
+            dot={false}
+            strokeWidth={2}
+          />
+          <Line
+            yAxisId="electrical"
+            dataKey="current_a"
+            name="Current (A)"
+            stroke="#d99a42"
+            dot={false}
+            strokeWidth={2}
+          />
+          <Line
+            yAxisId="electrical"
+            dataKey="power_w"
+            name="Power (W)"
+            stroke="#16a58e"
+            dot={false}
+            strokeWidth={2}
+          />
+          <Line
+            yAxisId="environment"
+            dataKey="panel_temp_c"
+            name="Temperature (°C)"
+            stroke="#bd7955"
+            dot={false}
+            strokeWidth={2}
+          />
+          <Line
+            yAxisId="environment"
+            dataKey="light_lux"
+            name="Light (lux)"
+            stroke="#9a82cc"
+            dot={false}
+            strokeWidth={2}
+          />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 function MultiChart({ data }: { data: Reading[] }) {
   const d = data.map((r) => ({ ...r, label: time(r.timestamp) }));
   return (
@@ -1671,22 +2016,45 @@ function SensorList({ sensors }: { sensors: Record<string, boolean> }) {
     </div>
   );
 }
-function AlertList({ alerts }: { alerts: any[] }) {
+function AlertList({
+  alerts,
+  onRead,
+  readAlertIds = [],
+}: {
+  alerts: any[];
+  onRead?: (id: string) => void;
+  readAlertIds?: string[];
+}) {
   return (
     <div className="alert-list">
-      {alerts.map((a) => (
-        <div className="alert-row" key={a.id}>
-          <span className={`alert-icon ${a.severity}`}>
-            <AlertTriangle size={17} />
-          </span>
-          <div className="alert-copy">
-            <b>{a.title}</b>
-            <small>{a.message}</small>
-          </div>
-          <time>{new Date(a.timestamp).toLocaleString()}</time>
-          <span className={`severity ${a.severity}`}>{a.severity}</span>
-        </div>
-      ))}
+      {alerts.map((a) => {
+        const read = !!a.acknowledged || readAlertIds.includes(a.id);
+        return (
+          <button
+            type="button"
+            className={`alert-row alert-row-button ${read ? "is-read" : "is-unread"}`}
+            key={a.id}
+            onClick={() => onRead?.(a.id)}
+            title={read ? "Alert already read" : "Open and mark as read"}
+          >
+            <span className={`alert-icon ${a.severity}`}>
+              <AlertTriangle size={16} />
+            </span>
+            <span className="alert-copy">
+              <b>{a.title}</b>
+              <small>{a.message}</small>
+            </span>
+            <time>
+              {new Date(a.timestamp).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </time>
+            <span className={`severity ${a.severity}`}>{a.severity}</span>
+            {!read && <i className="unread-dot" />}
+          </button>
+        );
+      })}
     </div>
   );
 }
